@@ -23,6 +23,7 @@ struct UndoOp {
     let to: URL
     let wasAdded: Bool
     let trashed: Bool
+    var replaced = false   // правка заменила файл: при отмене правку — в Корзину, оригинал — обратно
 }
 
 extension Notification.Name {
@@ -31,7 +32,7 @@ extension Notification.Name {
 
 enum Chrome {
     static var window: NSWindow? {
-        NSApp.mainWindow ?? NSApp.keyWindow ?? NSApp.windows.first { $0.isVisible && $0.canBecomeMain }
+        MainActor.assumeIsolated { MainWindow.window } ?? NSApp.mainWindow
     }
     static func setTitlebar(visible: Bool) {
         guard let w = window else { return }
@@ -52,9 +53,16 @@ final class Library: ObservableObject {
     @Published var targets: [URL] = [] { didSet { d.set(targets.map(\.path), forKey: "targets") } }
     @Published var transient: URL?
     @Published var source: Source?
+    @Published var browse: URL?                 // вложенная папка внутри выбранной
+    @Published private(set) var subfolders: [URL] = []
+    @Published var deep = false { didSet { d.set(deep, forKey: "deep"); reload() } }
     @Published private(set) var items: [MediaItem] = []
     @Published var index: Int?
-    @Published var mode: Mode = .grid { didSet { if mode == .grid { Chrome.setTitlebar(visible: true); player?.pause() } } }
+    @Published var mode: Mode = .grid {
+        didSet { if mode == .grid { Chrome.setTitlebar(visible: true); player?.pause(); editor = nil } }
+    }
+    @Published var editor: EditorModel?
+    @Published var editRevision = 0
     @Published var onlyMarked = false { didSet { reload() } }
     @Published var sort: SortMode = .newest { didSet { d.set(sort.rawValue, forKey: "sort"); reload() } }
     @Published var themeID = "graphite" { didSet { d.set(themeID, forKey: "theme") } }
@@ -74,10 +82,23 @@ final class Library: ObservableObject {
     }
     var title: String {
         switch source {
-        case .folder(let u): u.lastPathComponent
+        case .folder(let u): (browse ?? u).lastPathComponent
         case .added: "Добавленные"
         case nil: "Still"
         }
+    }
+
+    var root: URL? { if case .folder(let u) = source { return u }; return nil }
+    var folderNow: URL? { browse ?? root }
+    /// Путь от выбранной папки до текущей: [корень, …, текущая]
+    var crumbs: [URL] {
+        guard let r = root else { return [] }
+        guard let b = browse else { return [r] }
+        var out: [URL] = [], u = b
+        while !samePath(u, r) && u.pathComponents.count > r.pathComponents.count {
+            out.insert(u, at: 0); u = u.deletingLastPathComponent()
+        }
+        return [r] + out
     }
 
     init() {
@@ -86,6 +107,7 @@ final class Library: ObservableObject {
         targets = stored("targets")
         sort = SortMode(rawValue: d.string(forKey: "sort") ?? "") ?? .newest
         themeID = d.string(forKey: "theme") ?? "graphite"
+        deep = d.bool(forKey: "deep")
         let ts = d.double(forKey: "tile")
         if ts > 0 { tileSize = ts }
         if let s = d.string(forKey: "source") {
@@ -113,16 +135,27 @@ final class Library: ObservableObject {
         let keepURL = keep ?? current?.url
         var list: [MediaItem]
         switch source {
-        case .folder(let u):
-            let urls = (try? FileManager.default.contentsOfDirectory(
-                at: u, includingPropertiesForKeys: [.contentModificationDateKey, .creationDateKey, .tagNamesKey,
-                                                     .fileSizeKey, .isRegularFileKey],
-                options: [.skipsHiddenFiles])) ?? []
-            list = urls.compactMap(MediaItem.init)
+        case .folder:
+            let u = folderNow!
+            if deep {
+                list = Self.scanDeep(u)
+                subfolders = []
+            } else {
+                let urls = (try? FileManager.default.contentsOfDirectory(
+                    at: u, includingPropertiesForKeys: Self.keys + [.isDirectoryKey, .isPackageKey],
+                    options: [.skipsHiddenFiles])) ?? []
+                list = urls.compactMap(MediaItem.init)
+                subfolders = urls.filter { u in
+                    let v = try? u.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
+                    return v?.isDirectory == true && v?.isPackage != true
+                }.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+            }
         case .added:
             list = added.compactMap(MediaItem.init)
+            subfolders = []
         case nil:
             list = []
+            subfolders = []
         }
         if onlyMarked { list = list.filter(\.marked) }
         switch sort {
@@ -139,8 +172,47 @@ final class Library: ObservableObject {
         if items.isEmpty && mode == .viewer { mode = .grid }
     }
 
+    static let keys: [URLResourceKey] = [.contentModificationDateKey, .creationDateKey, .tagNamesKey,
+                                         .fileSizeKey, .isRegularFileKey]
+
+    /// Все фото из папки и всех вложенных (без скрытых и без «пакетов» вроде медиатеки Фото).
+    static func scanDeep(_ dir: URL) -> [MediaItem] {
+        guard let en = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: keys,
+                                                      options: [.skipsHiddenFiles, .skipsPackageDescendants])
+        else { return [] }
+        var out: [MediaItem] = []
+        while let u = en.nextObject() as? URL {
+            if Formats.kind(u) != nil, let m = MediaItem(url: u) { out.append(m) }
+            if out.count >= 30000 { break }
+        }
+        return out
+    }
+
+    func enter(_ dir: URL) {
+        browse = dir.standardizedFileURL
+        index = nil
+        mode = .grid
+        reload()
+    }
+
+    func goUp() {
+        guard let b = browse, let r = root else { return }
+        let parent = b.deletingLastPathComponent()
+        browse = samePath(parent, r) ? nil : parent
+        index = nil
+        reload(keep: nil)
+    }
+
+    func goTo(_ u: URL) {
+        guard let r = root else { return }
+        browse = samePath(u, r) ? nil : u
+        index = nil
+        reload()
+    }
+
     func select(_ s: Source) {
         source = s
+        browse = nil
         index = nil
         mode = .grid
         switch s {
@@ -166,6 +238,12 @@ final class Library: ObservableObject {
 
     func showFolder(_ dir: URL) {
         let dir = dir.standardizedFileURL
+        // папка внутри уже добавленной — открываем её там, а не отдельно
+        if let r = (folders + [transient].compactMap { $0 }).first(where: { dir.path.hasPrefix($0.path + "/") }) {
+            select(.folder(r))
+            enter(dir)
+            return
+        }
         if !folders.contains(where: { samePath($0, dir) }) { transient = dir }
         select(.folder(dir))
     }
@@ -280,7 +358,7 @@ final class Library: ObservableObject {
         catch { flash("Не получилось удалить"); return }
         let wasAdded = added.contains { samePath($0, it.url) }
         if wasAdded { added.removeAll { samePath($0, it.url) } }
-        if let r = res as URL? { undoStack.append(UndoOp(from: it.url, to: r, wasAdded: wasAdded, trashed: true)) }
+        if let r = res as URL? { pushUndo(UndoOp(from: it.url, to: r, wasAdded: wasAdded, trashed: true)) }
         remove(at: i)
         flash("В корзине   ·   ⌘Z — вернуть")
     }
@@ -306,15 +384,23 @@ final class Library: ObservableObject {
         catch { flash("Не получилось переместить"); return }
         let wasAdded = added.contains { samePath($0, it.url) }
         if wasAdded { added = added.map { samePath($0, it.url) ? dest : $0 } }
-        undoStack.append(UndoOp(from: it.url, to: dest, wasAdded: wasAdded, trashed: false))
+        pushUndo(UndoOp(from: it.url, to: dest, wasAdded: wasAdded, trashed: false))
         if source == .added { reload(keep: dest) } else { remove(at: i) }
         flash("→ \(folder.lastPathComponent)   ·   ⌘Z — вернуть")
     }
 
+    func pushUndo(_ op: UndoOp) { undoStack.append(op) }
+
     func undoLast() {
         guard let op = undoStack.popLast() else { flash("Нечего возвращать"); return }
-        do { try FileManager.default.moveItem(at: op.to, to: op.from) }
+        do {
+            if op.replaced, FileManager.default.fileExists(atPath: op.from.path) {
+                try FileManager.default.trashItem(at: op.from, resultingItemURL: nil)
+            }
+            try FileManager.default.moveItem(at: op.to, to: op.from)
+        }
         catch { flash("Не получилось вернуть"); return }
+        if op.replaced { Loader.forget(op.from); editRevision += 1 }
         if op.wasAdded {
             if op.trashed { added.append(op.from) } else { added = added.map { samePath($0, op.to) ? op.from : $0 } }
         }
@@ -322,7 +408,7 @@ final class Library: ObservableObject {
         flash("Возвращено")
     }
 
-    private func uniqueDestination(_ url: URL) -> URL {
+    func uniqueDestination(_ url: URL) -> URL {
         let fm = FileManager.default
         guard fm.fileExists(atPath: url.path) else { return url }
         let base = url.deletingPathExtension().lastPathComponent, ext = url.pathExtension
@@ -369,6 +455,17 @@ final class Library: ObservableObject {
         if NSApp.keyWindow?.firstResponder is NSTextView { return false }
         let k = e.keyCode
 
+        if let ed = editor {                               // в правке — свои клавиши, остальное глотаем
+            switch k {
+            case 53: cancelEdit()
+            case 36, 76: saveEdit(copy: !ed.canReplace)
+            case 15: ed.rotate(1)                          // R
+            default: break
+            }
+            return true
+        }
+        if k == 14 { beginEdit(); return true }            // E
+
         if let n = Self.digitKeys[k] {
             if targets.indices.contains(n) { move(to: targets[n]) }
             return true
@@ -399,6 +496,7 @@ final class Library: ObservableObject {
             case 125: step(columns)
             case 126: step(-columns)
             case 36, 76, 49: if let i = index { open(at: i) }
+            case 53: if browse != nil { goUp() } else { return false }
             default: return false
             }
             return true

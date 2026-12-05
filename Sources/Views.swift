@@ -18,7 +18,11 @@ struct RootView: View {
                 GridScreen()
             }
             if lib.mode == .viewer {
-                ViewerScreen().transition(.opacity)
+                if let ed = lib.editor {
+                    EditorScreen(ed: ed).transition(.opacity)
+                } else {
+                    ViewerScreen().transition(.opacity)
+                }
             }
             if let s = lib.toast {
                 VStack {
@@ -257,6 +261,8 @@ struct KeysHelp: View {
         ("⌫", "в корзину"),
         ("⌘Z", "вернуть"),
         ("I", "сведения о снимке"),
+        ("E", "повернуть и обрезать"),
+        ("R / ↩ / esc", "в правке: повернуть / сохранить / отмена"),
         ("F", "полный экран"),
         ("колесо, щипок", "зум к курсору"),
         ("двойной клик", "100% / вписать"),
@@ -284,11 +290,51 @@ struct GridScreen: View {
         let t = lib.theme
         VStack(spacing: 0) {
             HStack(spacing: 14) {
-                Text(lib.title).font(.system(size: 15, weight: .semibold)).lineLimit(1)
+                if lib.browse != nil {
+                    Button { lib.goUp() } label: {
+                        Image(systemName: "chevron.left").font(.system(size: 12, weight: .semibold))
+                            .frame(width: 22, height: 22).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(t.secondary)
+                    .help("На уровень выше  esc")
+                    HStack(spacing: 6) {
+                        ForEach(Array(lib.crumbs.enumerated()), id: \.element) { i, u in
+                            if i > 0 { Text("/").foregroundStyle(t.secondary.opacity(0.6)) }
+                            let last = i == lib.crumbs.count - 1
+                            Text(u.lastPathComponent)
+                                .font(.system(size: 15, weight: last ? .semibold : .regular))
+                                .foregroundStyle(last ? t.text : t.secondary)
+                                .lineLimit(1)
+                                .onTapGesture { if !last { lib.goTo(u) } }
+                        }
+                    }
+                } else {
+                    Text(lib.title).font(.system(size: 15, weight: .semibold)).lineLimit(1)
+                }
+                if !lib.subfolders.isEmpty {
+                    Text(Self.folders(lib.subfolders.count)).font(.system(size: 12.5)).foregroundStyle(t.secondary)
+                }
                 if !lib.items.isEmpty {
                     Text("\(lib.items.count)").font(.system(size: 12.5)).foregroundStyle(t.secondary)
                 }
                 Spacer()
+                if lib.root != nil {
+                    Button { lib.deep.toggle() } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: lib.deep ? "square.stack.3d.down.right.fill" : "square.stack.3d.down.right")
+                                .font(.system(size: 12))
+                            Text("с вложенными").font(.system(size: 12))
+                        }
+                        .foregroundStyle(lib.deep ? t.text : t.secondary)
+                        .padding(.horizontal, 8).frame(height: 24)
+                        .background(RoundedRectangle(cornerRadius: 6).fill(t.text.opacity(lib.deep ? 0.09 : 0)))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(lib.deep ? "Сейчас видны фото из всех вложенных папок сразу. Нажмите, чтобы снова показывать папки."
+                                   : "Показать фото из всех вложенных папок одним списком")
+                }
                 Button { lib.onlyMarked.toggle() } label: {
                     Image(systemName: lib.onlyMarked ? "star.fill" : "star")
                         .font(.system(size: 13))
@@ -318,7 +364,7 @@ struct GridScreen: View {
             .padding(.horizontal, 22)
             .frame(height: 52)
 
-            if lib.items.isEmpty {
+            if lib.items.isEmpty && lib.subfolders.isEmpty {
                 EmptyState()
             } else {
                 GeometryReader { geo in
@@ -328,6 +374,15 @@ struct GridScreen: View {
                         ScrollView {
                             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: gap), count: cols),
                                       spacing: gap) {
+                                ForEach(lib.subfolders, id: \.self) { f in
+                                    FolderTile(url: f, theme: t)
+                                        .onTapGesture { lib.enter(f) }
+                                        .contextMenu {
+                                            Button("Открыть") { lib.enter(f) }
+                                            Button("Показать в Finder") { lib.reveal(f) }
+                                            Button("Сделать папкой для разбора") { lib.addTarget(f) }
+                                        }
+                                }
                                 ForEach(Array(lib.items.enumerated()), id: \.element.id) { i, item in
                                     Tile(item: item, selected: i == lib.index, theme: t)
                                         .id(item.id)
@@ -363,10 +418,19 @@ struct GridScreen: View {
         .overlay(GrainOverlay(opacity: 0.03))
     }
 
+    static func folders(_ n: Int) -> String {
+        let m10 = n % 10, m100 = n % 100
+        let w = (m10 == 1 && m100 != 11) ? "папка" : (2...4).contains(m10) && !(12...14).contains(m100) ? "папки" : "папок"
+        return "\(n) \(w)"
+    }
+
     @ViewBuilder
     private func tileMenu(_ i: Int, _ item: MediaItem) -> some View {
         Button("Открыть") { lib.open(at: i) }
         Button("Показать в Finder") { lib.reveal(item.url) }
+        if !item.isVideo {
+            Button("Повернуть и обрезать…") { lib.open(at: i); lib.beginEdit() }
+        }
         Divider()
         Button(item.marked ? "Снять отметку" : "Отметить") { lib.index = i; lib.toggleMark() }
         Button("Переложить в папку…") { lib.index = i; lib.moveWithPanel() }
@@ -426,7 +490,58 @@ struct Tile: View {
                     .padding(-1)
             }
             .contentShape(Rectangle())
-            .task(id: item.url) { img = await Loader.thumb(item) }
+            .task(id: item.version) { img = await Loader.thumb(item) }
+    }
+}
+
+struct FolderTile: View {
+    let url: URL
+    let theme: Theme
+    private let _img = State<NSImage?>(initialValue: nil)
+    private var img: NSImage? { get { _img.wrappedValue } nonmutating set { _img.wrappedValue = newValue } }
+
+    var body: some View {
+        // папка — «карточка»: поле вокруг маленькой обложки и подпись снизу, чтобы не путать с фото
+        Color.clear
+            .aspectRatio(1, contentMode: .fit)
+            .background(RoundedRectangle(cornerRadius: 6).fill(theme.text.opacity(0.05)))
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(theme.text.opacity(0.08)))
+            .overlay {
+                GeometryReader { g in
+                    VStack(spacing: 0) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 3).fill(theme.surface)
+                                .rotationEffect(.degrees(-4))
+                                .opacity(img == nil ? 0 : 0.9)
+                            Group {
+                                if let i = img {
+                                    Image(nsImage: i).resizable().interpolation(.high).scaledToFill()
+                                } else {
+                                    theme.surface.overlay(Image(systemName: "folder").font(.system(size: 26, weight: .light))
+                                        .foregroundStyle(theme.secondary))
+                                }
+                            }
+                            .frame(width: g.size.width * 0.62, height: g.size.width * 0.5)
+                            .clipShape(RoundedRectangle(cornerRadius: 3))
+                            .shadow(color: .black.opacity(0.18), radius: 4, y: 2)
+                        }
+                        .frame(width: g.size.width * 0.62, height: g.size.width * 0.5)
+                        .frame(maxHeight: .infinity)
+                        HStack(spacing: 6) {
+                            Image(systemName: "folder").font(.system(size: 11))
+                                .foregroundStyle(theme.secondary)
+                            Text(url.lastPathComponent).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
+                                .foregroundStyle(theme.text)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.bottom, 12)
+                    }
+                    .frame(width: g.size.width, height: g.size.height)
+                }
+            }
+            .contentShape(Rectangle())
+            .help("Открыть папку «\(url.lastPathComponent)»")
+            .task(id: url) { img = await Loader.folderPreview(url) }
     }
 }
 
@@ -506,7 +621,9 @@ struct ViewerScreen: View {
                 if item.isVideo {
                     VideoView(url: item.url).padding(.top, 52).padding(.bottom, 40)
                 } else {
+                    // поля вокруг фото: панели не наезжают на снимок
                     ZoomImage(item: item, onSwipe: { lib.step($0) })
+                        .padding(.top, 54).padding(.bottom, 40).padding(.horizontal, 28)
                 }
             }
             VStack(spacing: 0) {
@@ -518,8 +635,6 @@ struct ViewerScreen: View {
                 InfoLine(item: lib.current, theme: t)
                     .padding(.horizontal, 22)
                     .frame(height: 40)
-                    .background(LinearGradient(colors: [t.viewer.opacity(0), t.viewer.opacity(0.85)],
-                                               startPoint: .top, endPoint: .bottom))
                     .opacity(chrome || lib.showInfo ? 1 : 0)
                     .allowsHitTesting(false)
             }
@@ -577,6 +692,9 @@ struct ViewerScreen: View {
             IconButton(icon: lib.current?.marked == true ? "star.fill" : "star", help: "Отметить  P", theme: t) {
                 lib.toggleMark()
             }
+            if lib.current?.isVideo == false {
+                IconButton(icon: "crop.rotate", help: "Повернуть и обрезать  E", theme: t) { lib.beginEdit() }
+            }
             IconButton(icon: "folder", help: "Переложить в папку…  M", theme: t) { lib.moveWithPanel() }
             IconButton(icon: "trash", help: "В корзину  ⌫", theme: t) { lib.trash() }
             IconButton(icon: lib.showInfo ? "info.circle.fill" : "info.circle", help: "Сведения всегда видны  I",
@@ -588,8 +706,6 @@ struct ViewerScreen: View {
         .padding(.leading, 78)
         .padding(.trailing, 14)
         .frame(height: 52)
-        .background(LinearGradient(colors: [t.viewer.opacity(0.9), t.viewer.opacity(0)],
-                                   startPoint: .top, endPoint: .bottom))
     }
 }
 

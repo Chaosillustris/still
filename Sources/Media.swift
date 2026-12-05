@@ -34,7 +34,10 @@ struct MediaItem: Identifiable, Hashable {
     var date: Date
     var size: Int64
     var marked: Bool
+    var modified: Date = .distantPast
     var id: URL { url }
+    /// меняется, когда файл перезаписан (после правки) — чтобы обновить миниатюру
+    var version: String { "\(url.path)|\(modified.timeIntervalSince1970)|\(size)" }
     var name: String { url.lastPathComponent }
 
     init?(url raw: URL) {
@@ -49,6 +52,7 @@ struct MediaItem: Identifiable, Hashable {
         isVideo = kind == .video
         let dates = [v.contentModificationDate, v.creationDate].compactMap { $0 }
         date = dates.min() ?? .distantPast
+        modified = v.contentModificationDate ?? .distantPast
         size = Int64(v.fileSize ?? 0)
         marked = v.tagNames?.contains(Tags.mark) ?? false
     }
@@ -79,6 +83,12 @@ struct PhotoInfo {
 enum Loader {
     static let thumbs: NSCache<NSURL, NSImage> = { let c = NSCache<NSURL, NSImage>(); c.countLimit = 2500; return c }()
     static let fulls: NSCache<NSURL, NSImage> = { let c = NSCache<NSURL, NSImage>(); c.countLimit = 8; return c }()
+
+    static func forget(_ url: URL) {
+        thumbs.removeObject(forKey: url as NSURL)
+        fulls.removeObject(forKey: url as NSURL)
+        folderPreviews.removeAllObjects()
+    }
 
     static func cachedThumb(_ url: URL) -> NSImage? { thumbs.object(forKey: url as NSURL) }
     static func cachedFull(_ url: URL) -> NSImage? { fulls.object(forKey: url as NSURL) }
@@ -128,6 +138,30 @@ enum Loader {
         gen.maximumSize = CGSize(width: px, height: px)
         guard let r = try? await gen.image(at: CMTime(seconds: 0.3, preferredTimescale: 600)) else { return nil }
         return NSImage(cgImage: r.image, size: NSSize(width: r.image.width, height: r.image.height))
+    }
+
+    static let folderPreviews = NSCache<NSURL, NSImage>()
+
+    /// Обложка вложенной папки: первое фото в ней (или на уровень глубже).
+    static func folderPreview(_ dir: URL) async -> NSImage? {
+        if let c = folderPreviews.object(forKey: dir as NSURL) { return c }
+        let item = await Task.detached(priority: .utility) { () -> MediaItem? in
+            let fm = FileManager.default
+            func list(_ u: URL) -> [URL] {
+                ((try? fm.contentsOfDirectory(at: u, includingPropertiesForKeys: [.isDirectoryKey],
+                                              options: [.skipsHiddenFiles])) ?? [])
+                    .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+            }
+            let top = list(dir)
+            if let f = top.first(where: { Formats.kind($0) == .image }) { return MediaItem(url: f) }
+            for sub in top where Formats.isDirectory(sub) {
+                if let f = list(sub).first(where: { Formats.kind($0) == .image }) { return MediaItem(url: f) }
+            }
+            return nil
+        }.value
+        guard let item, let img = await thumb(item) else { return nil }
+        folderPreviews.setObject(img, forKey: dir as NSURL)
+        return img
     }
 
     // MARK: сведения

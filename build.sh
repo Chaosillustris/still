@@ -6,16 +6,20 @@ APP=build/Still.app
 rm -rf $APP
 mkdir -p $APP/Contents/MacOS $APP/Contents/Resources
 # универсальная сборка: Apple Silicon + Intel
-for ARCH in arm64 x86_64; do
-  swiftc -O -swift-version 5 -target $ARCH-apple-macos14.0 -parse-as-library \
+ARCHS=(arm64 x86_64); FLAGS=()
+# ./build.sh debug — быстрая тестовая сборка с «пультом» DebugHook (только arm64, в build/debug)
+if [ "$1" = "debug" ]; then ARCHS=(arm64); FLAGS=(-D STILL_DEBUG); APP=build/debug/Still.app; rm -rf $APP; mkdir -p $APP/Contents/MacOS $APP/Contents/Resources; fi
+for ARCH in $ARCHS; do
+  swiftc -O -swift-version 5 $FLAGS -target $ARCH-apple-macos14.0 -parse-as-library \
     Sources/*.swift -o build/Still-$ARCH
 done
-lipo -create build/Still-arm64 build/Still-x86_64 -output $APP/Contents/MacOS/Still
-rm build/Still-arm64 build/Still-x86_64
+lipo -create ${ARCHS/#/build/Still-} -output $APP/Contents/MacOS/Still
+rm ${ARCHS/#/build/Still-}
 cp Info.plist $APP/Contents/
 [ -f Resources/AppIcon.icns ] && cp Resources/AppIcon.icns $APP/Contents/Resources/
 codesign --force --sign - $APP
 echo "Собрано: $APP"
+[ "$1" = "debug" ] && exit 0
 # архив для отправки (ditto сохраняет подпись и атрибуты)
 rm -f build/Still.zip
 ditto -c -k --keepParent $APP build/Still.zip

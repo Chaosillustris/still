@@ -16,7 +16,7 @@ struct ZoomImage: NSViewRepresentable {
 
     func updateNSView(_ v: ZoomScrollView, context: Context) {
         v.onSwipe = onSwipe
-        if v.currentURL != item.url { v.show(item) }
+        if v.currentVersion != item.version { v.show(item) }
     }
 }
 
@@ -64,6 +64,7 @@ final class PanImageView: NSImageView {
 final class ZoomScrollView: NSScrollView {
     let imageView = PanImageView()
     var currentURL: URL?
+    var currentVersion: String?
     var onSwipe: ((Int) -> Void)?
     private var pixelSize: CGSize = .zero
     private var loadTask: Task<Void, Never>?
@@ -97,6 +98,7 @@ final class ZoomScrollView: NSScrollView {
 
     func show(_ item: MediaItem) {
         currentURL = item.url
+        currentVersion = item.version
         loadTask?.cancel()
         stopAnim()
         magnification = 1
