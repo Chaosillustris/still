@@ -32,6 +32,7 @@ final class CenteringClipView: NSClipView {
 }
 
 final class PanImageView: NSImageView {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     var onDoubleClick: ((NSPoint) -> Void)?
     private var startPoint: NSPoint = .zero
     private var startOrigin: NSPoint = .zero

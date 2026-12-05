@@ -228,6 +228,20 @@ final class Library: ObservableObject {
         index = max(0, min(items.count - 1, i + delta))
     }
 
+    private var lastClick: (index: Int, time: TimeInterval)?
+
+    /// Клик по плитке: первый выбирает, второй по той же плитке в пределах «двойного клика» системы — открывает.
+    func tileClicked(_ i: Int) {
+        let now = ProcessInfo.processInfo.systemUptime
+        if let l = lastClick, l.index == i, now - l.time <= NSEvent.doubleClickInterval {
+            lastClick = nil
+            open(at: i)
+        } else {
+            lastClick = (i, now)
+            index = i
+        }
+    }
+
     func open(at i: Int) {
         guard items.indices.contains(i) else { return }
         index = i

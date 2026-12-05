@@ -26,6 +26,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 }
 
+/// Первый клик по окну в фоне сразу работает (выбирает фото), а не только переключает на Still.
+final class FirstClickHostingView: NSHostingView<AnyView> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 /// Главное окно создаём сами (а не сценой SwiftUI): так оно появляется при любом способе запуска —
 /// из Dock, «Открыть в программе», службой «Открыть в Still» при выключенной программе.
 @MainActor
@@ -41,11 +46,12 @@ enum MainWindow {
             w.titleVisibility = .hidden
             w.titlebarAppearsTransparent = true
             w.isReleasedWhenClosed = false
+            w.isRestorable = false   // окно и так создаётся само; без лишнего «восстановить окна?»
             w.tabbingMode = .disallowed
             w.acceptsMouseMovedEvents = true
             w.collectionBehavior.insert(.fullScreenPrimary)
             w.minSize = NSSize(width: 760, height: 480)
-            w.contentView = NSHostingView(rootView: RootView().environmentObject(Library.shared))
+            w.contentView = FirstClickHostingView(rootView: AnyView(RootView().environmentObject(Library.shared)))
             w.center()
             w.setFrameAutosaveName("StillMain")
             window = w
@@ -73,6 +79,11 @@ final class ServiceProvider: NSObject {
 struct StillApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
     @StateObject private var lib = Library.shared
+
+    init() {
+        // восстановление окон Still не нужно (окно создаётся само) — и без вопроса «открыть окна заново?»
+        UserDefaults.standard.set(true, forKey: "ApplePersistenceIgnoreState")
+    }
 
     var body: some Scene {
         Settings {

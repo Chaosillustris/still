@@ -351,9 +351,12 @@ struct CropOverlay: View {
                     p.move(to: CGPoint(x: r.minX, y: y)); p.addLine(to: CGPoint(x: r.maxX, y: y))
                 }
             }
-            .stroke(Color.white.opacity(0.35), lineWidth: 0.5)
+            .stroke(Color.white.opacity(0.45), lineWidth: 0.5)
+            .shadow(color: .black.opacity(0.35), radius: 0.5)
             .allowsHitTesting(false)
-            Rectangle().path(in: r).stroke(Color.white.opacity(0.9), lineWidth: 1).allowsHitTesting(false)
+            // белая линия с тёмной обводкой — видна и на белом, и на тёмном снимке
+            Rectangle().path(in: r).stroke(Color.black.opacity(0.45), lineWidth: 3).allowsHitTesting(false)
+            Rectangle().path(in: r).stroke(Color.white.opacity(0.95), lineWidth: 1).allowsHitTesting(false)
 
             Rectangle().fill(Color.white.opacity(0.001))
                 .frame(width: r.width, height: r.height)
@@ -393,6 +396,7 @@ struct CornerHandle: View {
             p.addLine(to: CGPoint(x: 22, y: 22 + sy * L))
         }
         .stroke(Color.white, style: StrokeStyle(lineWidth: 3, lineCap: .square))
+        .shadow(color: .black.opacity(0.7), radius: 1.5)
         .frame(width: 44, height: 44)
         .contentShape(Rectangle())
     }

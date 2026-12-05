@@ -2,6 +2,18 @@ import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
 
+/// Сколько раз кликнули. clickCount можно спрашивать только у событий мыши —
+/// у остальных (клавиатура, универсальный доступ) macOS аварийно завершает программу.
+func mouseClickCount() -> Int {
+    guard let e = NSApp.currentEvent else { return 1 }
+    switch e.type {
+    case .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp:
+        return e.clickCount
+    default:
+        return 1
+    }
+}
+
 // MARK: корень
 
 struct RootView: View {
@@ -375,8 +387,8 @@ struct GridScreen: View {
                             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: gap), count: cols),
                                       spacing: gap) {
                                 ForEach(lib.subfolders, id: \.self) { f in
-                                    FolderTile(url: f, theme: t)
-                                        .onTapGesture { lib.enter(f) }
+                                    Button { lib.enter(f) } label: { FolderTile(url: f, theme: t) }
+                                        .buttonStyle(.plain)
                                         .contextMenu {
                                             Button("Открыть") { lib.enter(f) }
                                             Button("Показать в Finder") { lib.reveal(f) }
@@ -384,13 +396,13 @@ struct GridScreen: View {
                                         }
                                 }
                                 ForEach(Array(lib.items.enumerated()), id: \.element.id) { i, item in
-                                    Tile(item: item, selected: i == lib.index, theme: t)
-                                        .id(item.id)
-                                        .onTapGesture {
-                                            lib.index = i
-                                            if NSApp.currentEvent?.clickCount == 2 { lib.open(at: i) }
-                                        }
-                                        .contextMenu { tileMenu(i, item) }
+                                    // кнопка, а не жест: одиночный клик выбирает сразу, двойной открывает
+                                    Button { lib.tileClicked(i) } label: {
+                                        Tile(item: item, selected: i == lib.index, theme: t)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .id(item.id)
+                                    .contextMenu { tileMenu(i, item) }
                                 }
                             }
                             .padding(.horizontal, pad)
@@ -485,9 +497,10 @@ struct Tile: View {
                 }
             }
             .overlay {
-                RoundedRectangle(cornerRadius: 4)
-                    .strokeBorder(theme.accent, lineWidth: selected ? 2.5 : 0)
-                    .padding(-1)
+                // рамка выбора снаружи плитки — видна и на светлых снимках
+                RoundedRectangle(cornerRadius: 5)
+                    .strokeBorder(theme.accent, lineWidth: selected ? 2 : 0)
+                    .padding(-3.5)
             }
             .contentShape(Rectangle())
             .task(id: item.version) { img = await Loader.thumb(item) }
