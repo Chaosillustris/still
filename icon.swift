@@ -1,12 +1,15 @@
-// swift icon.swift out.png — рисует иконку 1024×1024: тёплая бумага с зерном, тёмная «карточка» с солнцем и горизонтом.
+// swift icon.swift out.png — рисует иконку 1024×1024: чёрно-белая — светлая бумага с зерном, тёмная «карточка» с солнцем и горизонтом.
 import AppKit
 
 let S: CGFloat = 1024
 let cs = CGColorSpace(name: CGColorSpace.sRGB)!
 let ctx = CGContext(data: nil, width: Int(S), height: Int(S), bitsPerComponent: 8, bytesPerRow: 0,
                     space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+// все цвета переводятся в серый (иконка чёрно-белая)
 func c(_ h: UInt32, _ a: CGFloat = 1) -> CGColor {
-    CGColor(srgbRed: CGFloat((h >> 16) & 255) / 255, green: CGFloat((h >> 8) & 255) / 255, blue: CGFloat(h & 255) / 255, alpha: a)
+    let r = CGFloat((h >> 16) & 255) / 255, g = CGFloat((h >> 8) & 255) / 255, b = CGFloat(h & 255) / 255
+    let y = 0.2126 * r + 0.7152 * g + 0.0722 * b
+    return CGColor(srgbRed: y, green: y, blue: y, alpha: a)
 }
 
 // подложка (macOS-сетка: 824 в 1024)
