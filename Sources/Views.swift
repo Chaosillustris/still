@@ -171,17 +171,11 @@ struct Sidebar: View {
             }
             .scrollIndicators(.never)
 
-            HStack(spacing: 8) {
-                ForEach(Theme.all) { th in
-                    Circle()
-                        .fill(th.bg)
-                        .overlay(Circle().fill(th.accent).padding(5.5))
-                        .overlay(Circle().stroke(t.text.opacity(lib.themeID == th.id ? 0.7 : 0.15),
-                                                 lineWidth: lib.themeID == th.id ? 1.5 : 1))
-                        .frame(width: 17, height: 17)
-                        .contentShape(Circle())
-                        .onTapGesture { withAnimation(.easeInOut(duration: 0.25)) { lib.themeID = th.id } }
-                        .help(th.name)
+            // темы: верхний ряд тёмные, нижний светлые
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 8) {
+                    themeRow(Theme.all.filter(\.dark), t)
+                    themeRow(Theme.all.filter { !$0.dark }, t)
                 }
                 Spacer()
                 Button { showKeys.toggle() } label: {
@@ -197,6 +191,22 @@ struct Sidebar: View {
         }
         .background(t.sidebar)
         .overlay(GrainOverlay())
+    }
+
+    private func themeRow(_ themes: [Theme], _ t: Theme) -> some View {
+        HStack(spacing: 8) {
+            ForEach(themes) { th in
+                Circle()
+                    .fill(th.bg)
+                    .overlay(Circle().fill(th.accent).padding(5.5))
+                    .overlay(Circle().stroke(t.text.opacity(lib.themeID == th.id ? 0.7 : 0.15),
+                                             lineWidth: lib.themeID == th.id ? 1.5 : 1))
+                    .frame(width: 17, height: 17)
+                    .contentShape(Circle())
+                    .onTapGesture { withAnimation(.easeInOut(duration: 0.25)) { lib.themeID = th.id } }
+                    .help(th.name)
+            }
+        }
     }
 
     private func header(_ s: String, plus: String? = nil, action: (() -> Void)? = nil) -> some View {
@@ -439,6 +449,15 @@ struct GridScreen: View {
     @ViewBuilder
     private func tileMenu(_ i: Int, _ item: MediaItem) -> some View {
         Button("Открыть") { lib.open(at: i) }
+        Menu {
+            ForEach(Share.services([item.url]), id: \.self) { s in
+                Button { Share.send(s, [item.url]) } label: {
+                    Label { Text(s.menuItemTitle) } icon: { Image(nsImage: s.image) }
+                }
+            }
+            Divider()
+            Button("Другое…") { Share.showPicker([item.url]) }
+        } label: { Label("Отправить", systemImage: "square.and.arrow.up") }
         Button("Показать в Finder") { lib.reveal(item.url) }
         if !item.isVideo {
             Button("Повернуть и обрезать…") { lib.open(at: i); lib.beginEdit() }
@@ -702,6 +721,9 @@ struct ViewerScreen: View {
             }
             Spacer()
 
+            IconButton(icon: "square.and.arrow.up", help: "Отправить", theme: t) {
+                if let u = lib.current?.url { Share.showPicker([u]) }
+            }
             IconButton(icon: lib.current?.marked == true ? "star.fill" : "star", help: "Отметить  P", theme: t) {
                 lib.toggleMark()
             }

@@ -56,6 +56,16 @@ enum DebugHook {
             default: break
             }
         case "back": lib.mode = .grid
+        case "menu":   // menu:/path.txt — пункты меню правого клика в просмотре
+            func dump(_ m: NSMenu, _ pre: String) -> String {
+                m.items.map { i in
+                    (i.isSeparatorItem ? pre + "—" : pre + i.title) + (i.submenu.map { "\n" + dump($0, pre + "  ") } ?? "")
+                }.joined(separator: "\n")
+            }
+            let m = PanImageView.viewerMenu()
+            m?.update()
+            try? (m.map { dump($0, "") } ?? "nil").write(toFile: arg, atomically: true, encoding: .utf8)
+        case "share": if let u = lib.current?.url { Share.showPicker([u]) }
         case "click":   // click:x,y[,count] — точки окна, начало слева сверху
             let n = arg.split(separator: ",").compactMap { Double($0) }
             guard n.count >= 2 else { return }

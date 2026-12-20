@@ -60,6 +60,31 @@ final class PanImageView: NSImageView {
     }
 
     override func mouseUp(with e: NSEvent) { NSCursor.arrow.set() }
+
+    /// Правый клик по фото в просмотре.
+    override func menu(for event: NSEvent) -> NSMenu? { PanImageView.viewerMenu() }
+
+    @MainActor static func viewerMenu() -> NSMenu? {
+        let lib = Library.shared
+        guard let item = lib.current else { return nil }
+        let m = NSMenu()
+        m.addItem(Share.menuItem([item.url]))
+        m.addItem(ActionMenuItem("Показать в Finder") { lib.reveal(item.url) })
+        m.addItem(ActionMenuItem("Повернуть и обрезать…") { lib.beginEdit() })
+        m.addItem(.separator())
+        m.addItem(ActionMenuItem(item.marked ? "Снять отметку" : "Отметить") { lib.toggleMark() })
+        m.addItem(ActionMenuItem("Переложить в папку…") { lib.moveWithPanel() })
+        if !lib.targets.isEmpty {
+            let sub = NSMenu()
+            for f in lib.targets { sub.addItem(ActionMenuItem(f.lastPathComponent) { lib.move(to: f) }) }
+            let mi = NSMenuItem(title: "Переложить в", action: nil, keyEquivalent: "")
+            mi.submenu = sub
+            m.addItem(mi)
+        }
+        m.addItem(.separator())
+        m.addItem(ActionMenuItem("В корзину") { lib.trash() })
+        return m
+    }
 }
 
 final class ZoomScrollView: NSScrollView {
